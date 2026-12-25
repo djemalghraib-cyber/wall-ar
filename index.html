@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Wall-AR — قياس الجدران بدقة</title>
+  <style>
+    :root {
+      --cell-size: 48px;
+      --grid-alpha: 0.22;
+      --panel-bg: rgba(12, 16, 23, 0.80);
+      --accent: #22c55e;
+      --text: #f8fafc;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #090d14;
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+    }
+
+    .stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    video, #frozenCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    #frozenCanvas { display: none; }
+
+    /* شبكة المربعات الكاملة بخطوط خفيفة */
+    .grid-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        linear-gradient(to right, rgba(255, 255, 255, var(--grid-alpha)) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, var(--grid-alpha)) 1px, transparent 1px);
+      background-size: var(--cell-size) var(--cell-size);
+      mix-blend-mode: screen;
+    }
+
+    /* مستطيل الفتحة مع مقابض تغيير الحجم */
+    .opening-box {
+      position: absolute;
+      left: 22%;
+      top: 32%;
+      width: 150px;
+      height: 120px;
+      min-width: 36px;
+      min-height: 36px;
+      border: 1.5px dashed rgba(250, 204, 21, 0.92);
+      background: rgba(250, 204, 21, 0.10);
+      border-radius: 6px;
+      display: none;
+      touch-action: none;
+      z-index: 15;
+    }
+
+    .opening-label {
+      position: absolute;
+      top: -26px;
+      right: 0;
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: rgba(15, 23, 42, 0.92);
+      color: #fde047;
+      white-space: nowrap;
+      pointer-events: none;
+      border: 1px solid rgba(250, 204, 21, 0.35);
+    }
+
+    /* مقبض تغيير الحجم (الزاوية السفلية اليسرى مناسبة للاتجاه العربي، والسفلية اليمنى للتحكم المريح) */
+    .resize-handle {
+      position: absolute;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #facc15;
+      border: 2px solid #090d14;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+      touch-action: none;
+    }
+
+    .handle-br {
+      right: -12px;
+      bottom: -12px;
+      cursor: nwse-resize;
+    }
+
+    .handle-bl {
+      left: -12px;
+      bottom: -12px;
+      cursor: nesw-resize;
+    }
+
+    .top-bar {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      z-index: 20;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .chip {
+      background: var(--panel-bg);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 10px;
+      padding: 7px 11px;
+      font-size: 12px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .controls {
+      position: absolute;
+      bottom: 10px;
+      left: 10px;
+      right: 10px;
+      z-index: 20;
+      background: var(--panel-bg);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 14px;
+      padding: 10px 12px;
+      display: grid;
+      gap: 8px;
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .row label {
+      min-width: 108px;
+      color: #cbd5e1;
+    }
+
+    input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent);
+    }
+
+    .step-btn {
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border-radius: 7px;
+      font-size: 15px;
+      line-height: 1;
+      display: grid;
+      place-items: center;
+    }
+
+    .actions {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+
+    button {
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(30, 41, 59, 0.92);
+      color: #fff;
+      border-radius: 9px;
+      padding: 8px 6px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button.primary {
+      background: #16a34a;
+      border-color: #22c55e;
+    }
+
+    button.active {
+      background: #ca8a04;
+      color: #090d14;
+      border-color: #facc15;
+    }
+
+    .val {
+      min-width: 54px;
+      text-align: left;
+      font-variant-numeric: tabular-nums;
+      color: #e2e8f0;
+    }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <video id="camera" autoplay playsinline muted></video>
+    <canvas id="frozenCanvas"></canvas>
+    <div class="grid-overlay" id="grid"></div>
+
+    <div class="opening-box" id="openingBox">
+      <div class="opening-label" id="openingLabel">فتحة: 0.00 م²</div>
+      <div class="resize-handle handle-br" data-dir="br" title="تغيير الحجم"></div>
+      <div class="resize-handle handle-bl" data-dir="bl" title="تغيير الحجم"></div>
+    </div>
+
+    <div class="top-bar">
+      <div class="chip">
+        <span>إجمالي: <strong id="totalArea">0.00</strong> م²</span>
+        <span>صافي: <strong id="netArea">0.00</strong> م²</span>
+        <span>مربعات: <strong id="cellCount">0</strong></span>
+      </div>
+      <div class="chip" id="status">جاهز</div>
+    </div>
+
+    <div class="controls">
+      <div class="row">
+        <label for="sizeSlider">حجم المربع (px)</label>
+        <button class="step-btn" id="sizeMinus" type="button">−</button>
+        <input id="sizeSlider" type="range" min="16" max="120" step="1" value="48" />
+        <button class="step-btn" id="sizePlus" type="button">+</button>
+        <span class="val" id="sizeVal">48 px</span>
+      </div>
+
+      <div class="row">
+        <label for="alphaSlider">وضوح الخطوط</label>
+        <input id="alphaSlider" type="range" min="5" max="55" step="1" value="22" />
+        <span class="val" id="alphaVal">22%</span>
+      </div>
+
+      <div class="row">
+        <label for="refSlider">طول المربع (سم)</label>
+        <button class="step-btn" id="refMinus" type="button">−</button>
+        <input id="refSlider" type="range" min="5" max="60" step="0.5" value="20" />
+        <button class="step-btn" id="refPlus" type="button">+</button>
+        <span class="val" id="refVal">20.0 سم</span>
+      </div>
+
+      <div class="actions">
+        <button class="primary" id="camBtn" type="button">الكاميرا الخلفية</button>
+        <button id="freezeBtn" type="button">تثبيت صورة</button>
+        <button id="openingBtn" type="button">خصم فتحة</button>
+        <button id="resetBtn" type="button">إعادة ضبط</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const video = document.getElementById('camera');
+    const canvas = document.getElementById('frozenCanvas');
+    const ctx = canvas.getContext('2d');
+    const openingBox = document.getElementById('openingBox');
+    const openingLabel = document.getElementById('openingLabel');
+    const statusEl = document.getElementById('status');
+
+    const sizeSlider = document.getElementById('sizeSlider');
+    const alphaSlider = document.getElementById('alphaSlider');
+    const refSlider = document.getElementById('refSlider');
+
+    const sizeVal = document.getElementById('sizeVal');
+    const alphaVal = document.getElementById('alphaVal');
+    const refVal = document.getElementById('refVal');
+
+    const totalAreaEl = document.getElementById('totalArea');
+    const netAreaEl = document.getElementById('netArea');
+    const cellCountEl = document.getElementById('cellCount');
+
+    const camBtn = document.getElementById('camBtn');
+    const freezeBtn = document.getElementById('freezeBtn');
+    const openingBtn = document.getElementById('openingBtn');
+    const resetBtn = document.getElementById('resetBtn');
+
+    let stream = null;
+    let frozen = false;
+    let openingEnabled = false;
+
+    function updateMetrics() {
+      const cellPx = Number(sizeSlider.value);
+      const alphaPct = Number(alphaSlider.value);
+      const cellCm = Number(refSlider.value);
+
+      document.documentElement.style.setProperty('--cell-size', `${cellPx}px`);
+      document.documentElement.style.setProperty('--grid-alpha', (alphaPct / 100).toFixed(2));
+
+      sizeVal.textContent = `${cellPx} px`;
+      alphaVal.textContent = `${alphaPct}%`;
+      refVal.textContent = `${cellCm.toFixed(1)} سم`;
+
+      const cols = window.innerWidth / cellPx;
+      const rows = window.innerHeight / cellPx;
+      const cells = cols * rows;
+
+      const cellAreaM2 = Math.pow(cellCm / 100, 2);
+      const totalM2 = cells * cellAreaM2;
+
+      let openingM2 = 0;
+      if (openingEnabled) {
+        const rect = openingBox.getBoundingClientRect();
+        const opCols = rect.width / cellPx;
+        const opRows = rect.height / cellPx;
+        openingM2 = opCols * opRows * cellAreaM2;
+        const wCm = (opCols * cellCm).toFixed(0);
+        const hCm = (opRows * cellCm).toFixed(0);
+        openingLabel.textContent = `فتحة: ${wCm}×${hCm} سم (${openingM2.toFixed(2)} م²)`;
+      }
+
+      const netM2 = Math.max(0, totalM2 - openingM2);
+
+      cellCountEl.textContent = Math.round(cells).toLocaleString('en-US');
+      totalAreaEl.textContent = totalM2.toFixed(2);
+      netAreaEl.textContent = netM2.toFixed(2);
+    }
+
+    async function startCamera() {
+      try {
+        if (stream) {
+          stream.getTracks().forEach(t => t.stop());
+        }
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 }
+          },
+          audio: false
+        });
+        video.srcObject = stream;
+        frozen = false;
+        canvas.style.display = 'none';
+        video.style.display = 'block';
+        freezeBtn.textContent = 'تثبيت صورة';
+        statusEl.textContent = 'الكاميرا تعمل';
+      } catch (err) {
+        statusEl.textContent = 'تعذر فتح الكاميرا';
+      }
+    }
+
+    function toggleFreeze() {
+      if (!frozen) {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        canvas.style.display = 'block';
+        video.style.display = 'none';
+        frozen = true;
+        freezeBtn.textContent = 'فك التثبيت';
+        statusEl.textContent = 'صورة مثبتة';
+      } else {
+        canvas.style.display = 'none';
+        video.style.display = 'block';
+        frozen = false;
+        freezeBtn.textContent = 'تثبيت صورة';
+        statusEl.textContent = 'الكاميرا تعمل';
+      }
+    }
+
+    function toggleOpening() {
+      openingEnabled = !openingEnabled;
+      openingBox.style.display = openingEnabled ? 'block' : 'none';
+      openingBtn.classList.toggle('active', openingEnabled);
+      updateMetrics();
+    }
+
+    // سحب مستطيل الفتحة أو تغيير حجمه عبر المقابض الصفراء
+    let interaction = null;
+
+    openingBox.addEventListener('pointerdown', (e) => {
+      const handle = e.target.closest('.resize-handle');
+      openingBox.setPointerCapture(e.pointerId);
+
+      const rect = openingBox.getBoundingClientRect();
+      if (handle) {
+        interaction = {
+          mode: 'resize',
+          dir: handle.dataset.dir,
+          startX: e.clientX,
+          startY: e.clientY,
+          startW: rect.width,
+          startH: rect.height,
+          startLeft: rect.left
+        };
+      } else {
+        interaction = {
+          mode: 'drag',
+          offsetX: e.clientX - rect.left,
+          offsetY: e.clientY - rect.top
+        };
+      }
+    });
+
+    openingBox.addEventListener('pointermove', (e) => {
+      if (!interaction) return;
+
+      if (interaction.mode === 'drag') {
+        const maxX = window.innerWidth - openingBox.offsetWidth;
+        const maxY = window.innerHeight - openingBox.offsetHeight;
+        const nextX = Math.max(0, Math.min(maxX, e.clientX - interaction.offsetX));
+        const nextY = Math.max(0, Math.min(maxY, e.clientY - interaction.offsetY));
+        openingBox.style.left = `${nextX}px`;
+        openingBox.style.top = `${nextY}px`;
+      } else if (interaction.mode === 'resize') {
+        const dx = e.clientX - interaction.startX;
+        const dy = e.clientY - interaction.startY;
+        const nextH = Math.max(36, Math.min(window.innerHeight, interaction.startH + dy));
+
+        if (interaction.dir === 'br') {
+          const nextW = Math.max(36, Math.min(window.innerWidth - interaction.startLeft, interaction.startW + dx));
+          openingBox.style.width = `${nextW}px`;
+        } else if (interaction.dir === 'bl') {
+          const nextW = Math.max(36, interaction.startW - dx);
+          const nextLeft = interaction.startLeft + (interaction.startW - nextW);
+          if (nextLeft >= 0) {
+            openingBox.style.left = `${nextLeft}px`;
+            openingBox.style.width = `${nextW}px`;
+          }
+        }
+        openingBox.style.height = `${nextH}px`;
+      }
+
+      updateMetrics();
+    });
+
+    openingBox.addEventListener('pointerup', () => { interaction = null; });
+    openingBox.addEventListener('pointercancel', () => { interaction = null; });
+
+    // أزرار الضبط الدقيق (+ / -)
+    document.getElementById('sizeMinus').addEventListener('click', () => {
+      sizeSlider.value = Math.max(16, Number(sizeSlider.value) - 1);
+      updateMetrics();
+    });
+    document.getElementById('sizePlus').addEventListener('click', () => {
+      sizeSlider.value = Math.min(120, Number(sizeSlider.value) + 1);
+      updateMetrics();
+    });
+    document.getElementById('refMinus').addEventListener('click', () => {
+      refSlider.value = Math.max(5, Number(refSlider.value) - 0.5);
+      updateMetrics();
+    });
+    document.getElementById('refPlus').addEventListener('click', () => {
+      refSlider.value = Math.min(60, Number(refSlider.value) + 0.5);
+      updateMetrics();
+    });
+
+    sizeSlider.addEventListener('input', updateMetrics);
+    alphaSlider.addEventListener('input', updateMetrics);
+    refSlider.addEventListener('input', updateMetrics);
+    window.addEventListener('resize', updateMetrics);
+
+    camBtn.addEventListener('click', startCamera);
+    freezeBtn.addEventListener('click', toggleFreeze);
+    openingBtn.addEventListener('click', toggleOpening);
+    resetBtn.addEventListener('click', () => {
+      sizeSlider.value = 48;
+      alphaSlider.value = 22;
+      refSlider.value = 20;
+      openingBox.style.left = '22%';
+      openingBox.style.top = '32%';
+      openingBox.style.width = '150px';
+      openingBox.style.height = '120px';
+      updateMetrics();
+    });
+
+    updateMetrics();
+    startCamera();
+  </script>
+</body>
+</html>
