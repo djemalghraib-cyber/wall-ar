@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>قياس الجدار الذكي — AR Camera MVP</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --accent: #22c55e;
+      --danger: #ef4444;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      display: flex; flex-direction: column; min-height: 100vh; padding: 14px;
+    }
+    .app { max-width: 480px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+    header { display: flex; justify-content: space-between; align-items: center; }
+    header h1 { font-size: 1.05rem; margin: 0; }
+    .badge { font-size: 0.72rem; background: #14532d; color: #86efac; padding: 3px 8px; border-radius: 99px; }
+
+    .viewport {
+      position: relative; background: linear-gradient(135deg, #334155, #1e293b);
+      border-radius: 16px; min-height: 320px;
+      display: flex; align-items: center; justify-content: center;
+      border: 1px solid #475569; overflow: hidden;
+    }
+    video#cameraFeed {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; z-index: 1; display: none;
+    }
+    .grid-wrap { position: relative; z-index: 2; border: 2px solid var(--accent); border-radius: 4px; }
+    .dim-label {
+      position: absolute; background: rgba(15,23,42,0.88); color: #86efac;
+      font-size: 0.78rem; padding: 2px 7px; border-radius: 6px; font-weight: 700;
+      direction: ltr; unicode-bidi: isolate;
+    }
+    .dim-w { top: -26px; left: 50%; transform: translateX(-50%); }
+    .dim-h { right: -64px; top: 50%; transform: translateY(-50%); }
+    .grid { display: grid; gap: 1px; background: rgba(34,197,94,0.45); }
+    .cell {
+      width: 34px; height: 34px; background: rgba(34,197,94,0.12);
+      cursor: pointer; transition: 0.15s;
+    }
+    .cell.opening { background: rgba(239,68,68,0.68); }
+
+    .stats {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+      background: var(--card); padding: 12px; border-radius: 14px; text-align: center;
+    }
+    .stat small { color: var(--muted); font-size: 0.72rem; display: block; }
+    .stat strong { font-size: 1.05rem; color: #fff; direction: ltr; unicode-bidi: isolate; display: inline-block; }
+    .stat strong.green { color: #4ade80; }
+
+    .controls { background: var(--card); padding: 12px; border-radius: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 0.85rem; }
+    input[type="range"] { flex: 1; accent-color: var(--accent); }
+    .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    button {
+      border: 0; border-radius: 10px; padding: 11px; font-size: 0.9rem; font-weight: 700; cursor: pointer;
+    }
+    .btn-primary { background: var(--accent); color: #052e16; }
+    .btn-secondary { background: #334155; color: #f8fafc; }
+    .btn-cam { background: #2563eb; color: #fff; width: 100%; }
+    .note { font-size: 0.72rem; color: var(--muted); text-align: center; line-height: 1.4; }
+    .saved { background: #0f172a; border: 1px solid #334155; border-radius: 10px; padding: 8px; font-size: 0.8rem; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>قياس الجدار الذكي</h1>
+      <span class="badge">MVP — كاميرا حية</span>
+    </header>
+
+    <button class="btn-cam" id="camBtn">تشغيل الكاميرا الخلفية</button>
+
+    <div class="viewport">
+      <video id="cameraFeed" autoplay playsinline muted></video>
+      <div class="grid-wrap">
+        <span class="dim-label dim-w" id="labelW">3.00 m</span>
+        <span class="dim-label dim-h" id="labelH">2.50 m</span>
+        <div class="grid" id="grid"></div>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><small>المساحة الصافية</small><strong class="green" id="netArea">7.50 m²</strong></div>
+      <div class="stat"><small>الفتحات المخصومة</small><strong id="cutArea">0.00 m²</strong></div>
+      <div class="stat"><small>البلوك التقريبي*</small><strong id="blocksCount">99 قطعة</strong></div>
+    </div>
+
+    <div class="controls">
+      <div class="row">
+        <span>عرض الجدار (مربعات)</span>
+        <input type="range" id="cols" min="2" max="10" value="6" />
+        <b id="colsVal">6</b>
+      </div>
+      <div class="row">
+        <span>ارتفاع الجدار (مربعات)</span>
+        <input type="range" id="rows" min="2" max="8" value="5" />
+        <b id="rowsVal">5</b>
+      </div>
+      <div class="row">
+        <span>حجم المربع (سم)</span>
+        <input type="range" id="cellSize" min="20" max="100" step="10" value="50" />
+        <b id="sizeVal">50</b>
+      </div>
+      <div class="actions">
+        <button class="btn-secondary" id="resetBtn">مسح الفتحات</button>
+        <button class="btn-primary" id="saveBtn">حفظ الجدار</button>
+      </div>
+    </div>
+
+    <div class="saved" id="savedList">اضغط على أي مربع في الشبكة لتلوينه بالأحمر وخصم باب أو نافذة.</div>
+    <p class="note">* تقدير تقريبي للبلوك (مقاس 40×20 سم). يُنصح بالتحقق بالمتر اليدوي للأعمال الإنشائية الحساسة.</p>
+  </div>
+
+  <script>
+    const gridEl = document.getElementById('grid');
+    const colsInput = document.getElementById('cols');
+    const rowsInput = document.getElementById('rows');
+    const sizeInput = document.getElementById('cellSize');
+    const savedList = document.getElementById('savedList');
+    const camBtn = document.getElementById('camBtn');
+    const videoEl = document.getElementById('cameraFeed');
+
+    let openings = new Set();
+    let savedWalls = [];
+    let cameraStream = null;
+
+    camBtn.onclick = async () => {
+      if (cameraStream) {
+        cameraStream.getTracks().forEach(t => t.stop());
+        cameraStream = null;
+        videoEl.style.display = 'none';
+        camBtn.textContent = 'تشغيل الكاميرا الخلفية';
+        return;
+      }
+      try {
+        cameraStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false
+        });
+        videoEl.srcObject = cameraStream;
+        videoEl.style.display = 'block';
+        camBtn.textContent = 'إيقاف الكاميرا';
+      } catch (err) {
+        alert('تعذّر تشغيل الكاميرا. تأكد من فتح الصفحة عبر HTTPS أو localhost والسماح بإذن الكاميرا.');
+      }
+    };
+
+    function render() {
+      const cols = +colsInput.value;
+      const rows = +rowsInput.value;
+      const sizeM = (+sizeInput.value) / 100;
+
+      document.getElementById('colsVal').textContent = cols;
+      document.getElementById('rowsVal').textContent = rows;
+      document.getElementById('sizeVal').textContent = sizeInput.value;
+
+      gridEl.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+      gridEl.innerHTML = '';
+
+      for (let i = 0; i < cols * rows; i++) {
+        const cell = document.createElement('div');
+        cell.className = 'cell' + (openings.has(i) ? ' opening' : '');
+        cell.onclick = () => {
+          openings.has(i) ? openings.delete(i) : openings.add(i);
+          render();
+        };
+        gridEl.appendChild(cell);
+      }
+
+      const widthM = cols * sizeM;
+      const heightM = rows * sizeM;
+      const cellArea = sizeM * sizeM;
+      const totalArea = widthM * heightM;
+      const cutArea = openings.size * cellArea;
+      const netArea = Math.max(0, totalArea - cutArea);
+      const blocks = Math.ceil((netArea / (0.40 * 0.20)) * 1.05);
+
+      document.getElementById('labelW').textContent = `${widthM.toFixed(2)} m`;
+      document.getElementById('labelH').textContent = `${heightM.toFixed(2)} m`;
+      document.getElementById('netArea').textContent = `${netArea.toFixed(2)} m²`;
+      document.getElementById('cutArea').textContent = `${cutArea.toFixed(2)} m²`;
+      document.getElementById('blocksCount').textContent = `${blocks} قطعة`;
+    }
+
+    [colsInput, rowsInput, sizeInput].forEach(el => el.addEventListener('input', () => {
+      openings.clear();
+      render();
+    }));
+
+    document.getElementById('resetBtn').onclick = () => {
+      openings.clear();
+      render();
+    };
+
+    document.getElementById('saveBtn').onclick = () => {
+      const idx = savedWalls.length + 1;
+      const net = document.getElementById('netArea').textContent;
+      const w = document.getElementById('labelW').textContent;
+      const h = document.getElementById('labelH').textContent;
+      savedWalls.push(`جدار ${idx}: ${w} × ${h} | الصافي: ${net}`);
+      savedList.innerHTML = savedWalls.join('<br>');
+    };
+
+    render();
+  </script>
+</body>
+</html>
