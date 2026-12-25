@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Wall-AR — قياس الجدران والزوايا</title>
+  <style>
+    :root {
+      --cell-size: 48px;
+      --grid-alpha: 0.22;
+      --panel-bg: rgba(12, 16, 23, 0.84);
+      --accent: #22c55e;
+      --warn: #f59e0b;
+      --bad: #ef4444;
+      --text: #f8fafc;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #090d14;
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+    }
+
+    .stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    video, #frozenCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    #frozenCanvas { display: none; }
+
+    .grid-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        linear-gradient(to right, rgba(255, 255, 255, var(--grid-alpha)) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, var(--grid-alpha)) 1px, transparent 1px);
+      background-size: var(--cell-size) var(--cell-size);
+      mix-blend-mode: screen;
+      z-index: 5;
+    }
+
+    .select-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      display: none;
+      touch-action: none;
+    }
+
+    .select-layer.active { display: block; }
+
+    .cell-mark {
+      position: absolute;
+      background: rgba(34, 197, 94, 0.28);
+      border: 1px solid rgba(74, 222, 128, 0.85);
+      pointer-events: none;
+    }
+
+    .level-guide {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 140px;
+      height: 2px;
+      background: rgba(34, 197, 94, 0.85);
+      transform: translate(-50%, -50%) rotate(0deg);
+      transform-origin: center;
+      pointer-events: none;
+      z-index: 12;
+      box-shadow: 0 0 8px rgba(0, 0, 0, 0.6);
+      transition: background-color 0.12s ease;
+    }
+
+    .level-guide.warn { background: var(--warn); }
+    .level-guide.bad { background: var(--bad); }
+
+    .opening-box {
+      position: absolute;
+      left: 22%;
+      top: 32%;
+      width: 150px;
+      height: 120px;
+      min-width: 36px;
+      min-height: 36px;
+      border: 1.5px dashed rgba(250, 204, 21, 0.92);
+      background: rgba(250, 204, 21, 0.10);
+      border-radius: 6px;
+      display: none;
+      touch-action: none;
+      z-index: 15;
+    }
+
+    .opening-label {
+      position: absolute;
+      top: -26px;
+      right: 0;
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: rgba(15, 23, 42, 0.92);
+      color: #fde047;
+      white-space: nowrap;
+      pointer-events: none;
+      border: 1px solid rgba(250, 204, 21, 0.35);
+    }
+
+    .resize-handle {
+      position: absolute;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #facc15;
+      border: 2px solid #090d14;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+      touch-action: none;
+    }
+
+    .handle-br { right: -12px; bottom: -12px; cursor: nwse-resize; }
+    .handle-bl { left: -12px; bottom: -12px; cursor: nesw-resize; }
+
+    .top-bar {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      right: 8px;
+      z-index: 25;
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .chip {
+      background: var(--panel-bg);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 10px;
+      padding: 6px 9px;
+      font-size: 11px;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .angle-chip.ok { border-color: rgba(34, 197, 94, 0.7); color: #86efac; }
+    .angle-chip.warn { border-color: rgba(245, 158, 11, 0.8); color: #fde68a; }
+    .angle-chip.bad { border-color: rgba(239, 68, 68, 0.85); color: #fca5a5; }
+
+    .records-drawer {
+      position: absolute;
+      top: 54px;
+      left: 8px;
+      right: 8px;
+      max-height: 36vh;
+      overflow-y: auto;
+      z-index: 30;
+      background: var(--panel-bg);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 12px;
+      padding: 10px;
+      display: none;
+    }
+
+    .records-drawer.open { display: block; }
+
+    .record-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 8px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 11px;
+    }
+
+    .record-item:last-child { border-bottom: none; }
+
+    .controls {
+      position: absolute;
+      bottom: 8px;
+      left: 8px;
+      right: 8px;
+      z-index: 25;
+      background: var(--panel-bg);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 14px;
+      padding: 8px 10px;
+      display: grid;
+      gap: 6px;
+    }
+
+    .presets {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 4px;
+    }
+
+    .preset-btn.active {
+      background: #0f766e;
+      border-color: #2dd4bf;
+      color: #ecfdf5;
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+    }
+
+    .row label { min-width: 108px; color: #cbd5e1; }
+    input[type="range"] { flex: 1; accent-color: var(--accent); }
+
+    .step-btn {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border-radius: 7px;
+      font-size: 13px;
+      line-height: 1;
+      display: grid;
+      place-items: center;
+    }
+
+    .actions {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 5px;
+    }
+
+    button {
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(30, 41, 59, 0.92);
+      color: #fff;
+      border-radius: 8px;
+      padding: 6px 4px;
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button.primary { background: #16a34a; border-color: #22c55e; }
+    button.active { background: #ca8a04; color: #090d14; border-color: #facc15; }
+    button.select-on { background: #0284c7; border-color: #38bdf8; }
+
+    .val {
+      min-width: 56px;
+      text-align: left;
+      font-variant-numeric: tabular-nums;
+      color: #e2e8f0;
+    }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <video id="camera" autoplay playsinline muted></video>
+    <canvas id="frozenCanvas"></canvas>
+    <div class="grid-overlay" id="grid"></div>
+    <div class="select-layer" id="selectLayer"></div>
+    <div class="level-guide" id="levelGuide"></div>
+
+    <div class="opening-box" id="openingBox">
+      <div class="opening-label" id="openingLabel">فتحة: 0.00 م²</div>
+      <div class="resize-handle handle-br" data-dir="br" title="تغيير الحجم"></div>
+      <div class="resize-handle handle-bl" data-dir="bl" title="تغيير الحجم"></div>
+    </div>
+
+    <div class="top-bar">
+      <div class="chip">
+        <span>محدد: <strong id="selectedArea">0.00</strong> م²</span>
+        <span>صافي: <strong id="netArea">0.00</strong> م²</span>
+        <span>قالب: <strong id="presetRef">G4 (24.0 م²)</strong></span>
+      </div>
+      <div class="chip angle-chip ok" id="angleChip">زاوية: 0°</div>
+    </div>
+
+    <div class="records-drawer" id="recordsDrawer">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+        <strong style="font-size:12px;">السجلات المحفوظة</strong>
+        <div style="display:flex; gap:6px;">
+          <button type="button" id="exportBtn">نسخ CSV</button>
+          <button type="button" id="clearRecordsBtn">مسح الكل</button>
+        </div>
+      </div>
+      <div id="recordsList"></div>
+    </div>
+
+    <div class="controls">
+      <div class="presets" id="presetsBar">
+        <button type="button" class="preset-btn" data-id="G1" data-len="4" data-h="2.8">جدار 1<br>4م</button>
+        <button type="button" class="preset-btn" data-id="G2" data-len="5" data-h="2.8">جدار 2<br>5م</button>
+        <button type="button" class="preset-btn" data-id="G3" data-len="6" data-h="3.0">جدار 3<br>6م</button>
+        <button type="button" class="preset-btn active" data-id="G4" data-len="8" data-h="3.0">جدار 4<br>8م</button>
+        <button type="button" class="preset-btn" data-id="G5" data-len="10" data-h="3.0">جدار 5<br>10م</button>
+      </div>
+
+      <div class="row">
+        <label for="sizeSlider">حجم المربع (px)</label>
+        <button class="step-btn" id="sizeMinus" type="button">−</button>
+        <input id="sizeSlider" type="range" min="16" max="120" step="1" value="48" />
+        <button class="step-btn" id="sizePlus" type="button">+</button>
+        <span class="val" id="sizeVal">48 px</span>
+      </div>
+
+      <div class="row">
+        <label for="distSlider">بعد الكاميرا (م)</label>
+        <button class="step-btn" id="distMinus" type="button">−</button>
+        <input id="distSlider" type="range" min="1.0" max="12.0" step="0.2" value="4.0" />
+        <button class="step-btn" id="distPlus" type="button">+</button>
+        <span class="val" id="distVal">4.0 م</span>
+      </div>
+
+      <div class="row">
+        <label for="fovSlider">زاوية العدسة FOV</label>
+        <input id="fovSlider" type="range" min="50" max="95" step="1" value="70" />
+        <span class="val" id="fovVal">70°</span>
+      </div>
+
+      <div class="row">
+        <label for="alphaSlider">وضوح الخطوط</label>
+        <input id="alphaSlider" type="range" min="5" max="55" step="1" value="22" />
+        <span class="val" id="alphaVal">22%</span>
+      </div>
+
+      <div class="actions">
+        <button class="primary" id="camBtn" type="button">الكاميرا</button>
+        <button id="freezeBtn" type="button">تثبيت</button>
+        <button id="selectBtn" type="button">تحديد باللمس</button>
+        <button id="saveBtn" type="button">تسجيل</button>
+        <button id="openingBtn" type="button">خصم فتحة</button>
+        <button id="clearMarksBtn" type="button">مسح التحديد</button>
+        <button id="recordsBtn" type="button">السجلات (0)</button>
+        <button
